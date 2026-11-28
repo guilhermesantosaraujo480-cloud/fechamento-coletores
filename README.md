@@ -282,10 +282,14 @@ Campo vazio não deixa buraco ("Olá, , tudo bem?" vira "Olá, tudo bem?"). Mens
 
 ## 9. Bipagem
 
-Site: cria o **lote** (OS + seriais do PDF, 1 ou 2 aparelhos por OS, tipos 002 HGU / 001 IPTV / 008 WIFI-6 / 23 ADSL).
-Agente local: abre o Chrome, entra na Reintegra com **seu** login e bipa. Pode parar/retomar pelo site.
-Com poucos seriais para muitas OS, a lista **recomeça com `.`, depois `..`** (até 6). Teste real ainda pendente: use
-primeiro um lote de **1 ordem**.
+Site: cria o **lote** (OS + seriais do PDF/planilha, **1 a 10 aparelhos por OS**) e tem 4 abas: **🆕 Novo lote**, **📋 Lotes**, **🔑 Contas**, **📦 Aparelhos**.
+- **Novo lote:** escolhe a conta da Reintegra (padrão = a do `.env` do computador), "Quantos aparelhos por OS?" (1–10) e depois "Qual é o 1º/2º/… aparelho?".
+- **🔑 Contas:** cadastra logins de outros parceiros. A senha vai **criptografada** (`CHAVE_CRIPTO`, a mesma dos e-mails) e nunca é mostrada de novo. Sem a chave, o site recusa salvar.
+  Para o robô usar uma conta cadastrada, o **`.env` do computador precisa ter `CHAVE_CRIPTO=` igual à dos secrets do site** (e `pip install -r requirements-agente.txt`). Lote sem conta escolhida continua usando `USUARIO/SENHA` do `.env`.
+- **📦 Aparelhos:** cadastra novos tipos (nome + **código** que o robô digita no menu). O lote guarda os códigos, então o agente não depende do cadastro.
+Agente local: abre o Chrome, entra na Reintegra e bipa. Pode parar/retomar pelo site.
+Com poucos seriais para muitas OS, a lista **recomeça com `.`, depois `..`** (até 6). Teste real ainda pendente (principalmente com mais de 2 aparelhos): use
+primeiro um lote de **1 ordem**. Tabelas: `bipagem_contas`, `bipagem_equipamentos` (`migracao_v14.sql`, **aplicada em 28/11/2026**).
 
 ---
 
@@ -480,6 +484,9 @@ enxerga problemas de aparência; teste visualmente no navegador e no celular ap�
 
     - **"Failed to fetch dynamically imported module ...FileUploader..." (04/11/2026):** erro do navegador (não do nosso Python): o pedaço do site que abre o anexo de foto não baixou, por internet oscilando ou aba aberta durante uma atualização do site.
       Provável causa do erro que o coletor viu na foto. Correção: `ui/estilos.py` recarrega a página sozinha (no máx. 1x por minuto) quando detecta essa falha. Manual: recarregar a página (Ctrl+F5). Evitar enviar atualizações ao GitHub no horário de uso.
+28. **Bipagem: contas de parceiros, novos aparelhos e 1–10 aparelhos por OS (28/11/2026):** só o módulo de bipagem foi alterado (admin revisado, testes dos demais intactos).
+    Ver §9. Arquivos: `bipagem/contas.py`, `bipagem/equipamentos.py`, `ui/adm/bipagem_config.py`, `migracao_v14.sql`; `bipagem_itens.seriais_todos` guarda todos os seriais usados.
+    **Pendente:** teste real com a Reintegra (1 ordem) e colocar `CHAVE_CRIPTO` no `.env` do agente.
 ---
 
 ## 16. Pendências e ideias

@@ -9,6 +9,9 @@ EQUIPAMENTOS = {
     "23 ADSL BASICO": "23",
 }
 
+# Quantos aparelhos, no máximo, numa mesma OS.
+MAX_APARELHOS = 10
+
 # Quantos pontos no fim do serial, no máximo, antes de desistir da OS e pedir conferência manual.
 MAX_PONTOS = 6
 
@@ -51,3 +54,23 @@ class Pool:
 
     def consumir(self):
         self.indice += 1
+
+
+def rotulos_do_lote(lote):
+    """Tipos de aparelho do lote, na ordem de bipagem. Lotes antigos só têm equip1/equip2."""
+    lista = [str(r) for r in (lote.get("equips") or []) if str(r).strip()]
+    if lista:
+        return lista
+    rotulos = [lote.get("equip1")]
+    if int(lote.get("qtd_aparelhos") or 1) >= 2:
+        rotulos.append(lote.get("equip2"))
+    return [str(r) for r in rotulos if r]
+
+
+def codigos_do_lote(lote):
+    """Códigos a digitar no seletor, na ordem. Usa os códigos gravados no lote (valem mesmo para tipos cadastrados depois);
+    sem eles (lote antigo), traduz os rótulos pela tabela do código."""
+    gravados = [str(c).strip() for c in (lote.get("codigos") or []) if str(c).strip()]
+    if gravados:
+        return gravados
+    return [codigo_do_equipamento(r) for r in rotulos_do_lote(lote)]

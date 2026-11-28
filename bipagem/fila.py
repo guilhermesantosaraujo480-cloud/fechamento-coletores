@@ -1,6 +1,8 @@
 """Fila de lotes de bipagem (banco). Sem Streamlit nem navegador: usada pela tela E pelo agente local."""
 from datetime import datetime, timedelta, timezone
 
+from .regras import MAX_APARELHOS, codigos_do_lote, rotulos_do_lote
+
 STATUS_ATIVOS = ("pendente", "executando", "parando")
 ROTULO = {"pendente": "⏳ Na fila", "executando": "🟢 Executando", "parando": "🛑 Parando…", "parado": "⏸️ Parado",
           "concluido": "✅ Concluído", "erro": "❌ Parou por erro", "cancelado": "🚫 Cancelado"}
@@ -16,22 +18,38 @@ def _completar(l):
         for k in ("qtd_aparelhos", "limite_ordens", "indice_pool", "ordens_ok", "ordens_erro"):
             l[k] = int(l.get(k) or 0)
         l["seriais"] = list(l.get("seriais") or [])
+        l["equips"] = rotulos_do_lote(l)
+        l["codigos"] = codigos_do_lote(l)
     return l
 
 
 # ----------------------------------------------------------------------------- tela
-def criar_lote(sb, usuario, nome, seriais, qtd_aparelhos, equip1, equip2, limite_ordens):
+def criar_lote(sb, usuario, nome, seriais, qtd_aparelhos, equip1, equip2, limite_ordens,
+               equips=None, codigos=None, conta_id=None, conta_nome=""):
+    """Cria o lote. `equips` = tipos na ordem de bipagem (1 a MAX_APARELHOS); `codigos` = o que digitar no seletor
+    (gravado no lote para o agente não depender do cadastro). Sem `equips`, usa equip1/equip2 (forma antiga, 1 ou 2)."""
     seriais = [str(s).strip() for s in seriais if str(s).strip()]
     if not seriais:
         raise ValueError("Nenhum serial para bipar.")
-    if int(qtd_aparelhos) not in (1, 2):
-        raise ValueError("Aparelhos por OS: 1 ou 2.")
+    qtd_aparelhos = int(qtd_aparelhos)
+    if not 1 <= qtd_aparelhos <= MAX_APARELHOS:
+        raise ValueError(f"Aparelhos por OS: de 1 a {MAX_APARELHOS}.")
     if int(limite_ordens) < 1:
         raise ValueError("Informe quantas ordens bipar.")
+    if equips is None:
+        equips = [equip1] + ([equip2] if qtd_aparelhos >= 2 else [])
+    equips = [str(e).strip() for e in equips if str(e or "").strip()]
+    if len(equips) != qtd_aparelhos:
+        raise ValueError(f"Escolha o tipo de cada um dos {qtd_aparelhos} aparelho(s).")
+    codigos = [str(c).strip() for c in (codigos or [])]
+    if codigos and (len(codigos) != qtd_aparelhos or not all(codigos)):
+        raise ValueError("Falta o código de algum aparelho.")
     linha = sb.table("bipagem_lotes").insert({
         "nome": (nome or "").strip() or "Lote de bipagem", "status": "pendente", "criado_por": usuario,
-        "seriais": seriais, "qtd_aparelhos": int(qtd_aparelhos), "equip1": equip1,
-        "equip2": equip2 if int(qtd_aparelhos) == 2 else None, "limite_ordens": int(limite_ordens),
+        "seriais": seriais, "qtd_aparelhos": qtd_aparelhos, "equip1": equips[0],
+        "equip2": equips[1] if qtd_aparelhos >= 2 else None, "equips": equips, "codigos": codigos,
+        "conta_id": int(conta_id) if conta_id else None, "conta_nome": (conta_nome or "").strip() or None,
+        "limite_ordens": int(limite_ordens),
         "indice_pool": 0, "ordens_ok": 0, "ordens_erro": 0, "parar": False, "mensagem": "",
     }).execute().data[0]
     return _completar(linha)
@@ -40,7 +58,7 @@ def criar_lote(sb, usuario, nome, seriais, qtd_aparelhos, equip1, equip2, limite
 def listar_lotes(sb, limite=20):
     # `seriais` pode ser grande: a lista da tela não precisa dele
     colunas = ("id,criado_em,criado_por,nome,status,qtd_aparelhos,equip1,equip2,limite_ordens,indice_pool,"
-               "ordens_ok,ordens_erro,mensagem,parar,iniciado_em,finalizado_em,agente")
+               "ordens_ok,ordens_erro,mensagem,parar,iniciado_em,finalizado_em,agente,equips,codigos,conta_id,conta_nome")
     linhas = sb.table("bipagem_lotes").select(colunas).order("id", desc=True).limit(limite).execute().data or []
     return [_completar(l) for l in linhas]
 
@@ -103,9 +121,10 @@ def deve_parar(sb, lote_id):
     return bool(lote) and (bool(lote.get("parar")) or lote["status"] in ("parando", "cancelado"))
 
 
-def registrar_item(sb, lote_id, os_, status, serial1="", serial2="", tentativas=0, obs=""):
+def registrar_item(sb, lote_id, os_, status, serial1="", serial2="", tentativas=0, obs="", todos=None):
     sb.table("bipagem_itens").insert({
         "lote_id": lote_id, "os": os_, "status": status, "serial1": serial1 or "", "serial2": serial2 or "",
+        "seriais_todos": " + ".join(str(s) for s in (todos or []))[:500],
         "tentativas": int(tentativas), "obs": (obs or "")[:500], "criado_em": agora_iso(),
     }).execute()
 

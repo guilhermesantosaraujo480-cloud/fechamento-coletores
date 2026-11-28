@@ -5,13 +5,15 @@ from io import BytesIO
 import pandas as pd
 import streamlit as st
 
-from bipagem import extracao, fila
-from bipagem.regras import EQUIPAMENTOS
+from bipagem import contas, equipamentos, extracao, fila
+from bipagem.regras import MAX_APARELHOS
 from core import auditoria, sessao
 from core.exportacao import gerar_excel
 from ui.componentes import baixar_excel, cabecalho, cartao, confirmar, metricas, navegacao, vazio
 
-SECOES = ["🆕 Novo lote", "📋 Lotes"]
+SECOES = ["🆕 Novo lote", "📋 Lotes", "🔑 Contas", "📦 Aparelhos"]
+CONTA_DO_COMPUTADOR = "💻 Conta do meu computador (arquivo .env)"
+ORDINAIS = ["1º", "2º", "3º", "4º", "5º", "6º", "7º", "8º", "9º", "10º"]
 
 
 def _status_agente(sb):
@@ -45,6 +47,22 @@ def _ler_arquivo(arquivo):
         resultado = (None, seriais, None)
     st.session_state[chave] = resultado
     return resultado
+
+
+def _escolher_conta(sb):
+    """(id, nome) da conta da Reintegra que o robô vai usar; (None, '') = a do arquivo .env do computador."""
+    try:
+        ativas = contas.listar(sb, so_ativas=True)
+    except Exception:  # noqa: BLE001 — sem a tabela (migracao_v14): fica só a conta do computador
+        ativas = []
+    if not ativas:
+        return None, ""
+    rotulos = {CONTA_DO_COMPUTADOR: None}
+    rotulos.update({f"{c['nome']} ({c['usuario']})": c for c in ativas})
+    escolha = st.selectbox("Conta da Reintegra usada neste lote", list(rotulos), key="bip_conta",
+                           help="Cadastre outras contas na aba 🔑 Contas.")
+    conta = rotulos[escolha]
+    return (int(conta["id"]), conta["nome"]) if conta else (None, "")
 
 
 def _novo_lote(sb):
@@ -82,15 +100,26 @@ def _novo_lote(sb):
 
     st.markdown("##### Configuração do lote")
     nome = st.text_input("Nome do lote", value=f"Bipagem {pd.Timestamp.now(tz='America/Sao_Paulo'):%d/%m %H:%M}", key="bip_nome")
+    conta_id, conta_nome = _escolher_conta(sb)
     c1, c2 = st.columns(2)
-    qtd = int(st.radio("Aparelhos por OS", [1, 2], horizontal=True, key="bip_qtd"))
+    qtd = int(c1.selectbox("Quantos aparelhos por OS?", list(range(1, MAX_APARELHOS + 1)), key="bip_qtd",
+                           help="De 1 a 10. Em seguida você escolhe o tipo de cada aparelho, na ordem em que o robô vai bipar."))
     padrao_ordens = max(resumo["paginas"] if resumo else len(seriais) // qtd, 1)
     ordens = int(c2.number_input("Quantas ordens bipar", min_value=1, max_value=5000, value=padrao_ordens, step=1,
                                  key=f"bip_ordens_{padrao_ordens}_{qtd}"))
-    opcoes = list(EQUIPAMENTOS)
-    equip1 = c1.selectbox("Tipo do 1º aparelho", opcoes, key="bip_eq1")
-    equip2 = c2.selectbox("Tipo do 2º aparelho", opcoes, key="bip_eq2") if qtd == 2 else None
+    mapa = equipamentos.todos(sb)  # {nome: código}: os 4 padrão + os que você cadastrou
+    opcoes = list(mapa)
+    st.markdown("**Qual é o tipo de cada aparelho?** (na ordem em que o robô vai bipar)")
+    equips = []
+    for linha in range(0, qtd, 2):
+        colunas = st.columns(2)
+        for k, coluna in enumerate(colunas):
+            i = linha + k
+            if i < qtd:
+                equips.append(coluna.selectbox(f"Qual é o {ORDINAIS[i]} aparelho?", opcoes, key=f"bip_eq{i + 1}" if i < 2 else f"bip_eq_{i}"))
+    equip1, equip2 = equips[0], (equips[1] if qtd >= 2 else None)
 
+    st.caption("Ordem de bipagem em cada OS: " + " → ".join(f"{ORDINAIS[i]} {e}" for i, e in enumerate(equips)))
     precisa = ordens * qtd
     if precisa > len(seriais):
         st.info(f"Serão usados {precisa} seriais e a lista tem {len(seriais)}: depois do último, o robô recomeça a lista "
@@ -102,11 +131,17 @@ def _novo_lote(sb):
             st.caption("💡 Na primeira vez, ou depois de qualquer mudança na plataforma, faça um lote de **1 ordem** e acompanhe.")
         if st.button("📥 Colocar na fila", type="primary", use_container_width=True, key="bip_enfileirar"):
             try:
-                lote = fila.criar_lote(sb, sessao.usuario_atual()["usuario"], nome, seriais, qtd, equip1, equip2, ordens)
+                lote = fila.criar_lote(sb, sessao.usuario_atual()["usuario"], nome, seriais, qtd, equip1, equip2, ordens,
+                                       equips=equips, codigos=equipamentos.codigos_para(sb, equips),
+                                       conta_id=conta_id, conta_nome=conta_nome)
                 auditoria.registrar(sb, sessao.usuario_atual()["usuario"], "bipagem_lote",
-                                    f"lote={lote['id']} ordens={ordens} aparelhos={qtd} {equip1}/{equip2}")
-            except Exception as erro:
-                st.error(f"Não foi possível criar o lote (rodou o `migracao_v5.sql`?): {erro}")
+                                    f"lote={lote['id']} ordens={ordens} aparelhos={qtd} {'/'.join(equips)}"
+                                    + (f" conta={conta_nome}" if conta_nome else ""))
+            except (ValueError, equipamentos.ErroEquipamento) as erro:
+                st.error(str(erro))
+                return
+            except Exception as erro:  # noqa: BLE001
+                st.error(f"Não foi possível criar o lote (rodou o `migracao_v14.sql`?): {erro}")
                 return
             st.success(f"✅ Lote #{lote['id']} na fila. Acompanhe em **📋 Lotes**.")
 
@@ -117,8 +152,9 @@ def _cartao_lote(sb, l):
         st.markdown(f"**#{l['id']} · {l['nome']}** — {fila.ROTULO.get(l['status'], l['status'])}")
         st.progress(min(l["ordens_ok"] / total, 1.0), text=f"{l['ordens_ok']} de {l['limite_ordens']} ordens bipadas"
                     + (f" · ⚠️ {l['ordens_erro']} para conferir" if l["ordens_erro"] else ""))
-        equip = l["equip1"] + (f" + {l['equip2']}" if l["qtd_aparelhos"] == 2 else "")
+        equip = " + ".join(l["equips"])
         st.caption(f"{l['qtd_aparelhos']} aparelho(s) por OS · {equip} · criado por {l.get('criado_por') or '—'}"
+                   + (f" · conta {l['conta_nome']}" if l.get("conta_nome") else "")
                    + (f" · agente {l['agente']}" if l.get("agente") else ""))
         if l.get("mensagem"):
             st.caption(f"ℹ️ {l['mensagem']}")
@@ -141,8 +177,14 @@ def _cartao_lote(sb, l):
             if not linhas:
                 st.caption("Nenhuma OS processada ainda.")
                 return
-            tabela = pd.DataFrame(linhas)[["os", "status", "serial1", "serial2", "tentativas", "obs"]]
-            tabela.columns = ["OS", "Status", "Serial 1", "Serial 2", "Tentativas", "Obs"]
+            tabela = pd.DataFrame(linhas)
+            if "seriais_todos" not in tabela:
+                tabela["seriais_todos"] = ""
+            # lotes de antes dos "N aparelhos" não têm a coluna nova: monta a partir de serial1/serial2
+            tabela["seriais_todos"] = [t or " + ".join(s for s in (a, b) if s)
+                                       for t, a, b in zip(tabela["seriais_todos"].fillna(""), tabela["serial1"].fillna(""), tabela["serial2"].fillna(""))]
+            tabela = tabela[["os", "status", "seriais_todos", "tentativas", "obs"]]
+            tabela.columns = ["OS", "Status", "Seriais usados (na ordem)", "Tentativas", "Obs"]
             st.dataframe(tabela, hide_index=True, use_container_width=True)
             st.download_button("⬇️ Baixar resultado (CSV)", tabela.to_csv(index=False, sep=";").encode("utf-8-sig"),
                                f"bipagem_lote_{l['id']}.csv", "text/csv", key=f"bp_csv_{l['id']}")
@@ -170,5 +212,8 @@ def render(sb):
     secao = navegacao(SECOES, "nav_bipagem")
     if secao == SECOES[0]:
         _novo_lote(sb)
-    else:
+    elif secao == SECOES[1]:
         _lotes(sb)
+    else:
+        from ui.adm import bipagem_config
+        (bipagem_config.contas_render if secao == SECOES[2] else bipagem_config.aparelhos_render)(sb)

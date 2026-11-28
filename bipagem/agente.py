@@ -9,7 +9,7 @@ import socket
 import sys
 import time
 
-from . import fila, motor
+from . import contas, fila, motor
 
 
 class ApiLote:
@@ -36,15 +36,16 @@ class ApiLote:
     def sinal(self, info=""):
         self._seguro(fila.sinal, info=info)
 
-    def item(self, os, status, serial1="", serial2="", tentativas=0, obs=""):
+    def item(self, os, status, serial1="", serial2="", tentativas=0, obs="", todos=None):
         novo = not os_path_exists(self.csv)
+        todos = [str(s) for s in (todos or [])]
         with open(self.csv, "a", newline="", encoding="utf-8-sig") as f:  # backup local, mesmo sem internet
             w = csv.writer(f, delimiter=";")
             if novo:
-                w.writerow(["hora", "os", "status", "serial1", "serial2", "tentativas", "obs"])
-            w.writerow([time.strftime("%d/%m/%Y %H:%M:%S"), os, status, serial1, serial2, tentativas, obs])
+                w.writerow(["hora", "os", "status", "serial1", "serial2", "tentativas", "obs", "todos_os_seriais"])
+            w.writerow([time.strftime("%d/%m/%Y %H:%M:%S"), os, status, serial1, serial2, tentativas, obs, " + ".join(todos)])
         self._seguro(fila.registrar_item, self.id, os, status, serial1=serial1, serial2=serial2,
-                     tentativas=tentativas, obs=obs)
+                     tentativas=tentativas, obs=obs, todos=todos)
 
 
 def os_path_exists(caminho):
@@ -63,15 +64,25 @@ def _faltando(env):
     return [k for k in ("SUPABASE_URL", "SUPABASE_KEY", "USUARIO", "SENHA") if not (env.get(k) or "").strip()]
 
 
+def _ambiente_do_lote(sb, lote, env):
+    """Credenciais da Reintegra para este lote: a conta escolhida no site (senha criptografada, aberta aqui com a CHAVE_CRIPTO)
+    ou, sem conta escolhida, o USUARIO/SENHA do .env (como sempre foi)."""
+    if not lote.get("conta_id"):
+        return env
+    usuario, senha = contas.credenciais(sb, contas.Cofre(env.get("CHAVE_CRIPTO")), lote["conta_id"])
+    return {**env, "USUARIO": usuario, "SENHA": senha}
+
+
 def rodar_lote(sb, lote, env, criar_plataforma, log=print):
     """Executa um lote e grava o desfecho. Devolve o status final."""
     nome = socket.gethostname()
     fila.iniciar(sb, lote, nome)
-    log(f"\n=== Lote #{lote['id']} · {lote['nome']} · {lote['limite_ordens']} ordens · {lote['qtd_aparelhos']} aparelho(s)/OS ===")
+    log(f"\n=== Lote #{lote['id']} · {lote['nome']} · {lote['limite_ordens']} ordens · {lote['qtd_aparelhos']} aparelho(s)/OS"
+        + (f" · conta {lote['conta_nome']}" if lote.get("conta_nome") else "") + " ===")
     api = ApiLote(sb, lote["id"], log=log)
     plataforma = None
     try:
-        plataforma = criar_plataforma(env)
+        plataforma = criar_plataforma(_ambiente_do_lote(sb, lote, env))
         plataforma.entrar()
         status, msg = motor.executar(lote, plataforma, api, log=log)
     except KeyboardInterrupt:

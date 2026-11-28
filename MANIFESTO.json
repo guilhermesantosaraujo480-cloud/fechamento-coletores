@@ -1,7 +1,7 @@
 {
  ".env.exemplo": {
-  "bytes": 501,
-  "sha256": "b5a4840eeb7776a52bba32736956cb523e4273fdf970d4b0be6773d560a4a1bb"
+  "bytes": 687,
+  "sha256": "f910aa5755662193be75bdb8d636db880b9ce6775479fb6add3930fbb39b51d4"
  },
  ".gitattributes": {
   "bytes": 66,
@@ -40,8 +40,8 @@
   "sha256": "aa3bf6ddb35940a6f7abe4791d2321de0efd53708aabb3e2cc6744fe1de5e0d2"
  },
  "README.md": {
-  "bytes": 59980,
-  "sha256": "ea695289b233fd0be6716933a47542ea624bf888024b64b574b232286f60efbf"
+  "bytes": 61368,
+  "sha256": "713e57ce987f8907bb3b5ad9cd9eb78b1f6777749ff08e8432f6aa06c6411dfd"
  },
  "app.py": {
   "bytes": 5932,
@@ -52,24 +52,32 @@
   "sha256": "2ed5710ebd9fb0009912997130e3abedb3cace94892dc2d4e1e8b43b1a921bcb"
  },
  "bipagem/agente.py": {
-  "bytes": 5049,
-  "sha256": "bb125629855bf89564b221abbfd8074b99f3894630bdac5602a8fde916fcef68"
+  "bytes": 5734,
+  "sha256": "8346b5f316cf8b9ed5871eab6dcc39a6fd2d16e9ab2a62aa41c70638db7866f4"
+ },
+ "bipagem/contas.py": {
+  "bytes": 4427,
+  "sha256": "1a15727c89b11f46a53d61918321cafe8bf8f5dd87cf1e7489a6a09cd5377384"
+ },
+ "bipagem/equipamentos.py": {
+  "bytes": 2637,
+  "sha256": "7ce95d604899bafc0dd313c08b10d8f095da99b36c8980eae3322f42d148a6d1"
  },
  "bipagem/extracao.py": {
   "bytes": 3533,
   "sha256": "f3dee579c4162cd45072818bc63fe04143f07824aa27e5ba043d64926fe38299"
  },
  "bipagem/fila.py": {
-  "bytes": 6005,
-  "sha256": "38c9981ec4d2f045fe2414b8febbf0ee571dd855451e7b6cac618fd406f8a1b5"
+  "bytes": 7277,
+  "sha256": "d78ac4839e5e0f77a78ecdd766602ba6a8dcaf113e38bf3e9180ba1e11b142d5"
  },
  "bipagem/motor.py": {
-  "bytes": 6072,
-  "sha256": "ec6e60dd20bfc2bb590cba64f448c8f6ae649e5848de8c413b6d67ea9a38a046"
+  "bytes": 6017,
+  "sha256": "61cb1c5b6d15cd01fe26f438bdb039138939c879fb3ef803e21e46b618733035"
  },
  "bipagem/regras.py": {
-  "bytes": 1702,
-  "sha256": "4ad6654ce051ca90c81f3e7414309260244306b894fad25286726bd06a15136f"
+  "bytes": 2600,
+  "sha256": "92f5a8d4abaedf667293531b6c53fa6aabc1780c3c5e7a0d0a29b8903d443266"
  },
  "bipagem/reintegra.py": {
   "bytes": 7907,
@@ -255,6 +263,10 @@
   "bytes": 3595,
   "sha256": "f3324eac5b1ebe338ebe3f51386dd2f4036a6d44b5fefaa2a062cc28c1f0071c"
  },
+ "migracao_v14.sql": {
+  "bytes": 1842,
+  "sha256": "9d9e6c0693456fff155646b2a555562094f8c653db2922394221fc83aba450d3"
+ },
  "migracao_v2.sql": {
   "bytes": 1441,
   "sha256": "b88c6df5ebb38f2aa6d5aad304953f214bd591a9289fa3aecc57e0e55b640ab7"
@@ -288,8 +300,8 @@
   "sha256": "fcb9b3caba478ff0c63ea792ec3d9c12a322e47c8aeaccbbf2fb080087c6cf4d"
  },
  "requirements-agente.txt": {
-  "bytes": 43,
-  "sha256": "bb3a3dc9848d8b324261e37bdd23a3a36099119324387766f970aa776f88e580"
+  "bytes": 64,
+  "sha256": "d8414df761a78c4e989760d596af6119ec5319a2f5194ccf0ad5db175fd69902"
  },
  "requirements-worker.txt": {
   "bytes": 71,
@@ -371,6 +383,10 @@
   "bytes": 26495,
   "sha256": "cc46bb8362cd62c205cfd3badef971926163f46b94681ee3ac7e84f8d4a41226"
  },
+ "tests/test_bipagem_v14.py": {
+  "bytes": 9528,
+  "sha256": "7fe55ccec027ea62dcd75a09ba76cebd66ad40702cba3c040e2f63ca26c8d94a"
+ },
  "tests/test_compat.py": {
   "bytes": 1972,
   "sha256": "712ac42de5103b48db051bf3c39aedd63924924890312aa23ac1defa440ebe74"
@@ -444,8 +460,12 @@
   "sha256": "321333b333d4c032cea7ebe623f41381d0462c28ea1726a4625fe73195331a4f"
  },
  "ui/adm/bipagem.py": {
-  "bytes": 8938,
-  "sha256": "525ce1fff4ba4c47e64afb51b396895e1c56b7bb2a3e45965f9874cfc73f22ce"
+  "bytes": 11695,
+  "sha256": "b087a69a70ab9035fe681e05f66c64d98e6feafb9b80bd6d9d9cbf652fd04a79"
+ },
+ "ui/adm/bipagem_config.py": {
+  "bytes": 7547,
+  "sha256": "97df55d4214f6d3a4ec9a5aabac0c9e825807ab40526158b6d977d9dbeb4d2f6"
  },
  "ui/adm/coletas.py": {
   "bytes": 15842,

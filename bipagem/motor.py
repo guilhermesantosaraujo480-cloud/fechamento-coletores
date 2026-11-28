@@ -4,7 +4,7 @@ Não conhece o navegador: fala com uma `plataforma` (ver reintegra.py) e com uma
 Por isso dá para testar tudo sem abrir o Chrome."""
 import time
 
-from .regras import MAX_PONTOS, Pool, codigo_do_equipamento, mais_um_ponto, pontos
+from .regras import MAX_PONTOS, Pool, codigos_do_lote, mais_um_ponto, pontos
 
 ETAPAS = ("inicio", "aberta", "retirada", "bipado1", "bipado2", "finalizando")
 SEGURA_ATE = ETAPAS.index("retirada")  # até aqui nada foi gravado na OS: dá para tentar de novo sozinho
@@ -56,9 +56,7 @@ def processar_os(plataforma, numero, pool, codigos, estado, hoje):
 
 def executar(lote, plataforma, api, log=print, hoje=_hoje, max_erros_seguidos=3):
     """Roda o lote até acabar. Devolve (status_final, mensagem): concluido | parado | erro."""
-    codigos = [codigo_do_equipamento(lote["equip1"])]
-    if int(lote["qtd_aparelhos"]) == 2:
-        codigos.append(codigo_do_equipamento(lote["equip2"]))
+    codigos = codigos_do_lote(lote)  # de 1 a 10 aparelhos, na ordem escolhida
     limite = int(lote["limite_ordens"])
     ok, erros = int(lote.get("ordens_ok") or 0), int(lote.get("ordens_erro") or 0)
     pool = Pool(lote["seriais"], lote.get("indice_pool") or 0)
@@ -116,13 +114,13 @@ def executar(lote, plataforma, api, log=print, hoje=_hoje, max_erros_seguidos=3)
         if ainda_na_lista:  # clicou em finalizar, mas a OS continua na lista: não conta como feita
             ignoradas.add(numero)
             erros += 1
-            api.item(os=numero, status="verificar", serial1=serial1, serial2=serial2, tentativas=tent,
+            api.item(os=numero, status="verificar", serial1=serial1, serial2=serial2, tentativas=tent, todos=usados,
                      obs="Finalizou, mas a OS continuou na lista — CONFIRE NA PLATAFORMA")
             log("   ⚠ a OS continuou na lista; marcada para conferência")
         else:
             ok += 1
             alterados = [u for u in usados if pontos(u) > 0]
-            api.item(os=numero, status="ok", serial1=serial1, serial2=serial2, tentativas=tent,
+            api.item(os=numero, status="ok", serial1=serial1, serial2=serial2, tentativas=tent, todos=usados,
                      obs=("serial com ponto (repetido)" if alterados else ""))
             log(f"   ✔ {' + '.join(usados)}")
         salvar()
