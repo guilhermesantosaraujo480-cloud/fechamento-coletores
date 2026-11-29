@@ -1,4 +1,5 @@
 """Bipagem v14: contas de parceiros (senha criptografada), tipos de aparelho cadastráveis e 1 a 10 aparelhos por OS."""
+import tempfile
 import unittest
 
 from tests import fakes
@@ -7,7 +8,7 @@ ST = fakes.instalar()
 
 from cryptography.fernet import Fernet  # noqa: E402
 
-from bipagem import agente, contas, equipamentos, fila, regras  # noqa: E402
+from bipagem import agente, contas, equipamentos, fila, listas, regras  # noqa: E402
 from tests.test_bipagem import PlataformaFalsa, rodar  # noqa: E402
 from tests.test_ui_smoke import Base  # noqa: E402
 
@@ -199,6 +200,76 @@ class TestTelasConfig(Base):
         lote = db.tabelas.get("bipagem_lotes", [{}])[0]
         self.assertEqual(lote.get("qtd_aparelhos"), 4)
         self.assertEqual(len(lote.get("codigos", [])), 4)
+
+
+class TestListas(Base):
+    def test_criar_avancar_nunca_volta_e_livres(self):
+        sb = fakes.FakeSupabase()
+        nova = listas.criar(sb, "Mês", [f"S{i}" for i in range(10)], quem="adm")
+        listas.avancar(sb, nova["id"], 4)
+        listas.avancar(sb, nova["id"], 2)  # aviso atrasado não pode voltar o ponto
+        self.assertEqual(listas.obter(sb, nova["id"])["livres"], 6)
+        self.assertNotIn("seriais", listas.listar(sb)[0])
+        listas.reiniciar(sb, nova["id"])
+        self.assertEqual(listas.obter(sb, nova["id"])["livres"], 10)
+
+    def test_validacoes_e_remocao_bloqueada(self):
+        sb = fakes.FakeSupabase()
+        with self.assertRaises(listas.ErroLista):
+            listas.criar(sb, "", ["a"])
+        with self.assertRaises(listas.ErroLista):
+            listas.criar(sb, "X", [])
+        nova = listas.criar(sb, "X", ["a", "b"])
+        with self.assertRaises(listas.ErroLista):
+            listas.criar(sb, "x", ["c"])
+        sb.tabelas["bipagem_lotes"] = [{"id": 1, "lista_id": nova["id"], "status": "pendente"}]
+        with self.assertRaises(listas.ErroLista):
+            listas.remover(sb, nova["id"])
+        sb.tabelas["bipagem_lotes"][0]["status"] = "concluido"
+        listas.remover(sb, nova["id"])
+        self.assertEqual(sb.tabelas["bipagem_listas"], [])
+
+    def test_segundo_lote_continua_de_onde_o_primeiro_parou(self):
+        sb = fakes.FakeSupabase()
+        seriais = [f"S{i}" for i in range(10)]
+        nova = listas.criar(sb, "Mês", seriais)
+        rot = list(regras.EQUIPAMENTOS)
+        # os dois lotes são criados ANTES de rodar nenhum (fila cheia)
+        a = fila.criar_lote(sb, "adm", "A", seriais, 2, rot[0], rot[1], 3, lista_id=nova["id"], lista_nome="Mês")
+        b = fila.criar_lote(sb, "adm", "B", seriais, 1, rot[0], None, 2, lista_id=nova["id"], lista_nome="Mês")
+        la = agente._continuar_da_lista(sb, a, log=lambda *x: None)
+        self.assertEqual(la["indice_pool"], 0)
+        api = agente.ApiLote(sb, a["id"], pasta_logs=tempfile.mkdtemp(), log=lambda *x: None, lista_id=a["lista_id"])
+        plat = PlataformaFalsa(["OS1", "OS2", "OS3"])
+        (status, _), _ = rodar(plat, la, api=api)
+        self.assertEqual(status, "concluido")
+        self.assertEqual(listas.obter(sb, nova["id"])["indice"], 6)  # 3 OS x 2 aparelhos
+        lb = agente._continuar_da_lista(sb, b, log=lambda *x: None)
+        self.assertEqual(lb["indice_pool"], 6)
+        plat2 = PlataformaFalsa(["OS4", "OS5"])
+        rodar(plat2, lb)
+        usados_b = [s for lista in plat2.por_os.values() for _, s in lista]
+        self.assertEqual(usados_b, ["S6", "S7"])  # sem repetir nenhum do lote A
+
+    def test_lote_sem_lista_ou_lista_removida_segue_normal(self):
+        sb = fakes.FakeSupabase()
+        l = {"id": 1, "indice_pool": 3}
+        self.assertIs(agente._continuar_da_lista(sb, l), l)
+        l2 = {"id": 2, "lista_id": 99, "indice_pool": 3}
+        self.assertEqual(agente._continuar_da_lista(sb, l2, log=lambda *x: None)["indice_pool"], 3)
+
+    def test_tela_listas_e_novo_lote_a_partir_de_lista(self):
+        from ui.adm import bipagem
+        db = fakes.FakeSupabase()
+        nova = listas.criar(db, "Mês", [f"S{i}" for i in range(8)])
+        listas.avancar(db, nova["id"], 2)
+        ST.respostas.update({"nav_bipagem": bipagem.SECOES[4]})
+        bipagem.render(db)
+        ST.respostas.update({"nav_bipagem": bipagem.SECOES[0], "bip_origem": "📚 Mês — 6 livres de 8", "bip_qtd": 2,
+                             "bip_confirma": True, "bip_enfileirar": True})
+        bipagem.render(db)
+        lote = db.tabelas["bipagem_lotes"][0]
+        self.assertEqual((lote["lista_id"], lote["lista_nome"], len(lote["seriais"])), (nova["id"], "Mês", 8))
 
 
 if __name__ == "__main__":

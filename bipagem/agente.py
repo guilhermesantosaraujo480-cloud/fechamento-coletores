@@ -9,14 +9,14 @@ import socket
 import sys
 import time
 
-from . import contas, fila, motor
+from . import contas, fila, listas, motor
 
 
 class ApiLote:
     """Liga o motor ao banco. Falha de rede NÃO derruba o lote: registra e segue (o Wi-Fi pode oscilar no meio)."""
 
-    def __init__(self, sb, lote_id, pasta_logs="bipagem_logs", log=print):
-        self.sb, self.id, self.log = sb, lote_id, log
+    def __init__(self, sb, lote_id, pasta_logs="bipagem_logs", log=print, lista_id=None):
+        self.sb, self.id, self.log, self.lista_id = sb, lote_id, log, lista_id
         os.makedirs(pasta_logs, exist_ok=True)
         self.csv = os.path.join(pasta_logs, f"lote_{lote_id}.csv")
 
@@ -32,6 +32,8 @@ class ApiLote:
 
     def progresso(self, **campos):
         self._seguro(fila.progresso, self.id, **campos)
+        if self.lista_id and "indice_pool" in campos:  # a lista guarda o ponto para o PRÓXIMO lote continuar dali
+            self._seguro(listas.avancar, self.lista_id, campos["indice_pool"])
 
     def sinal(self, info=""):
         self._seguro(fila.sinal, info=info)
@@ -73,13 +75,32 @@ def _ambiente_do_lote(sb, lote, env):
     return {**env, "USUARIO": usuario, "SENHA": senha}
 
 
+def _continuar_da_lista(sb, lote, log=print):
+    """Lote ligado a uma lista começa no primeiro serial ainda não usado (lido AGORA, não na hora de criar o lote:
+    assim vários lotes enfileirados de uma vez continuam um do outro). Sem a lista, usa o ponto do próprio lote."""
+    if not lote.get("lista_id"):
+        return lote
+    try:
+        lista = listas.obter(sb, lote["lista_id"])
+    except Exception as erro:  # noqa: BLE001
+        log(f"   (aviso: não consegui ler a lista agora, sigo pelo ponto do lote: {erro})")
+        return lote
+    if not lista:
+        log("   (aviso: a lista deste lote não existe mais, sigo pelo ponto do próprio lote)")
+        return lote
+    indice = max(int(lista.get("indice") or 0), int(lote.get("indice_pool") or 0))
+    log(f"   · lista '{lista['nome']}': começando no serial {indice + 1} de {lista['total']}")
+    return {**lote, "indice_pool": indice}
+
+
 def rodar_lote(sb, lote, env, criar_plataforma, log=print):
     """Executa um lote e grava o desfecho. Devolve o status final."""
     nome = socket.gethostname()
     fila.iniciar(sb, lote, nome)
     log(f"\n=== Lote #{lote['id']} · {lote['nome']} · {lote['limite_ordens']} ordens · {lote['qtd_aparelhos']} aparelho(s)/OS"
         + (f" · conta {lote['conta_nome']}" if lote.get("conta_nome") else "") + " ===")
-    api = ApiLote(sb, lote["id"], log=log)
+    lote = _continuar_da_lista(sb, lote, log)
+    api = ApiLote(sb, lote["id"], log=log, lista_id=lote.get("lista_id"))
     plataforma = None
     try:
         plataforma = criar_plataforma(_ambiente_do_lote(sb, lote, env))

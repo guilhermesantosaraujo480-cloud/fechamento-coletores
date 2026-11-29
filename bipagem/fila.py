@@ -25,7 +25,7 @@ def _completar(l):
 
 # ----------------------------------------------------------------------------- tela
 def criar_lote(sb, usuario, nome, seriais, qtd_aparelhos, equip1, equip2, limite_ordens,
-               equips=None, codigos=None, conta_id=None, conta_nome=""):
+               equips=None, codigos=None, conta_id=None, conta_nome="", lista_id=None, lista_nome=""):
     """Cria o lote. `equips` = tipos na ordem de bipagem (1 a MAX_APARELHOS); `codigos` = o que digitar no seletor
     (gravado no lote para o agente não depender do cadastro). Sem `equips`, usa equip1/equip2 (forma antiga, 1 ou 2)."""
     seriais = [str(s).strip() for s in seriais if str(s).strip()]
@@ -50,6 +50,7 @@ def criar_lote(sb, usuario, nome, seriais, qtd_aparelhos, equip1, equip2, limite
         "equip2": equips[1] if qtd_aparelhos >= 2 else None, "equips": equips, "codigos": codigos,
         "conta_id": int(conta_id) if conta_id else None, "conta_nome": (conta_nome or "").strip() or None,
         "limite_ordens": int(limite_ordens),
+        "lista_id": int(lista_id) if lista_id else None, "lista_nome": (lista_nome or "").strip() or None,
         "indice_pool": 0, "ordens_ok": 0, "ordens_erro": 0, "parar": False, "mensagem": "",
     }).execute().data[0]
     return _completar(linha)
@@ -58,7 +59,7 @@ def criar_lote(sb, usuario, nome, seriais, qtd_aparelhos, equip1, equip2, limite
 def listar_lotes(sb, limite=20):
     # `seriais` pode ser grande: a lista da tela não precisa dele
     colunas = ("id,criado_em,criado_por,nome,status,qtd_aparelhos,equip1,equip2,limite_ordens,indice_pool,"
-               "ordens_ok,ordens_erro,mensagem,parar,iniciado_em,finalizado_em,agente,equips,codigos,conta_id,conta_nome")
+               "ordens_ok,ordens_erro,mensagem,parar,iniciado_em,finalizado_em,agente,equips,codigos,conta_id,conta_nome,lista_id,lista_nome")
     linhas = sb.table("bipagem_lotes").select(colunas).order("id", desc=True).limit(limite).execute().data or []
     return [_completar(l) for l in linhas]
 

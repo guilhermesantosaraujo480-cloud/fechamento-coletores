@@ -5,13 +5,14 @@ from io import BytesIO
 import pandas as pd
 import streamlit as st
 
-from bipagem import contas, equipamentos, extracao, fila
+from bipagem import contas, equipamentos, extracao, fila, listas
 from bipagem.regras import MAX_APARELHOS
 from core import auditoria, sessao
 from core.exportacao import gerar_excel
 from ui.componentes import baixar_excel, cabecalho, cartao, confirmar, metricas, navegacao, vazio
 
-SECOES = ["🆕 Novo lote", "📋 Lotes", "🔑 Contas", "📦 Aparelhos"]
+SECOES = ["🆕 Novo lote", "📋 Lotes", "🔑 Contas", "📦 Aparelhos", "📚 Listas"]
+ENVIAR_NOVO = "📤 Enviar PDF ou planilha novos"
 CONTA_DO_COMPUTADOR = "💻 Conta do meu computador (arquivo .env)"
 ORDINAIS = ["1º", "2º", "3º", "4º", "5º", "6º", "7º", "8º", "9º", "10º"]
 
@@ -65,22 +66,53 @@ def _escolher_conta(sb):
     return (int(conta["id"]), conta["nome"]) if conta else (None, "")
 
 
-def _novo_lote(sb):
-    st.caption("Envie o **PDF das ordens de serviço** (o mesmo do localizador) ou a planilha de seriais "
-               "(`Os_automação.xlsx`, coluna Numero).")
-    arquivo = st.file_uploader("PDF ou planilha", type=["pdf", "xlsx", "xls"], key="bip_arquivo")
-    if arquivo is None:
-        return
+def _escolher_lista(sb):
+    """Lista guardada (continua de onde o lote anterior parou) ou None = enviar arquivo novo."""
     try:
-        registros, seriais, resumo = _ler_arquivo(arquivo)
-    except Exception as erro:
-        st.error(f"Não consegui ler o arquivo: {erro}")
-        return
-    if not seriais:
-        st.error("Nenhum serial encontrado nesse arquivo.")
-        return
+        guardadas = [l for l in listas.listar(sb)]
+    except Exception:  # noqa: BLE001 — sem a tabela (migracao_v15): só o envio de arquivo
+        return None
+    if not guardadas:
+        return None
+    rotulos = {ENVIAR_NOVO: None}
+    rotulos.update({f"📚 {l['nome']} — {l['livres']} livres de {l['total']}": l for l in guardadas})
+    escolha = st.selectbox("De onde vêm os seriais deste lote?", list(rotulos), key="bip_origem",
+                           help="Uma lista guardada continua do primeiro serial ainda não usado, sem repetir os dos lotes anteriores.")
+    return rotulos[escolha]
 
-    if resumo:
+
+def _novo_lote(sb):
+    lista = _escolher_lista(sb)
+    registros = resumo = None
+    if lista:
+        completa = listas.obter(sb, lista["id"])
+        if not completa:
+            st.error("Essa lista não existe mais. Atualize a página.")
+            return
+        seriais, usados = completa["seriais"], int(completa.get("indice") or 0)
+        metricas([("🔢 Na lista", f"{completa['total']}"), ("✅ Já usados", f"{min(usados, completa['total'])}"),
+                  ("🆓 Livres", f"{completa['livres']}")])
+        if completa["livres"] == 0:
+            st.warning("Todos os seriais desta lista já foram usados: este lote recomeça a lista com ponto no fim. "
+                       "Se preferir, envie uma lista nova.")
+    else:
+        st.caption("Envie o **PDF das ordens de serviço** (o mesmo do localizador) ou a planilha de seriais "
+                   "(`Os_automação.xlsx`, coluna Numero).")
+        arquivo = st.file_uploader("PDF ou planilha", type=["pdf", "xlsx", "xls"], key="bip_arquivo")
+        if arquivo is None:
+            return
+        try:
+            registros, seriais, resumo = _ler_arquivo(arquivo)
+        except Exception as erro:
+            st.error(f"Não consegui ler o arquivo: {erro}")
+            return
+        if not seriais:
+            st.error("Nenhum serial encontrado nesse arquivo.")
+            return
+
+    if lista:
+        pass
+    elif resumo:
         metricas([("📄 OS no PDF", f"{resumo['paginas']}"), ("🔢 Seriais únicos", f"{resumo['seriais']}"),
                   ("⚠️ OS sem serial", f"{len(resumo['sem_serial'])}"),
                   ("🔁 Seriais repetidos", f"{len(resumo['repetidos'])}")])
@@ -95,8 +127,9 @@ def _novo_lote(sb):
                              hide_index=True, use_container_width=True)
     else:
         metricas([("🔢 Seriais na planilha", f"{len(seriais)}")])
-    baixar_excel("⬇️ Baixar a lista de seriais (Os_automação.xlsx)",
-                 gerar_excel({"Hoja1": pd.DataFrame({"Numero": seriais})}), "Os_automação.xlsx", "bip_baixar")
+    if not lista:
+        baixar_excel("⬇️ Baixar a lista de seriais (Os_automação.xlsx)",
+                     gerar_excel({"Hoja1": pd.DataFrame({"Numero": seriais})}), "Os_automação.xlsx", "bip_baixar")
 
     st.markdown("##### Configuração do lote")
     nome = st.text_input("Nome do lote", value=f"Bipagem {pd.Timestamp.now(tz='America/Sao_Paulo'):%d/%m %H:%M}", key="bip_nome")
@@ -121,8 +154,14 @@ def _novo_lote(sb):
 
     st.caption("Ordem de bipagem em cada OS: " + " → ".join(f"{ORDINAIS[i]} {e}" for i, e in enumerate(equips)))
     precisa = ordens * qtd
-    if precisa > len(seriais):
-        st.info(f"Serão usados {precisa} seriais e a lista tem {len(seriais)}: depois do último, o robô recomeça a lista "
+    disponiveis = lista["livres"] if lista else len(seriais)
+    nome_lista = ""
+    if not lista:
+        nome_lista = st.text_input("Guardar esta lista para os próximos lotes continuarem dela (nome; deixe vazio para não guardar)",
+                                   value=f"Lista {pd.Timestamp.now(tz='America/Sao_Paulo'):%d/%m %H:%M}", key="bip_nome_lista",
+                                   help="Assim o próximo lote começa no primeiro serial que este não usou, sem dar duplicidade.")
+    if precisa > disponiveis:
+        st.info(f"Serão usados {precisa} seriais e há {disponiveis} livres: depois do último, o robô recomeça a lista "
                 "com um ponto no fim (e mais pontos se a plataforma recusar de novo).")
     st.caption("O ponto também é acrescentado na hora, sozinho, sempre que a plataforma recusar um serial como duplicado.")
 
@@ -131,13 +170,18 @@ def _novo_lote(sb):
             st.caption("💡 Na primeira vez, ou depois de qualquer mudança na plataforma, faça um lote de **1 ordem** e acompanhe.")
         if st.button("📥 Colocar na fila", type="primary", use_container_width=True, key="bip_enfileirar"):
             try:
+                lista_id, lista_nome = (lista["id"], lista["nome"]) if lista else (None, "")
+                if not lista and nome_lista.strip():
+                    nova = listas.criar(sb, nome_lista, seriais, quem=sessao.usuario_atual()["usuario"])
+                    lista_id, lista_nome = nova["id"], nova["nome"]
                 lote = fila.criar_lote(sb, sessao.usuario_atual()["usuario"], nome, seriais, qtd, equip1, equip2, ordens,
                                        equips=equips, codigos=equipamentos.codigos_para(sb, equips),
-                                       conta_id=conta_id, conta_nome=conta_nome)
+                                       conta_id=conta_id, conta_nome=conta_nome, lista_id=lista_id, lista_nome=lista_nome)
                 auditoria.registrar(sb, sessao.usuario_atual()["usuario"], "bipagem_lote",
                                     f"lote={lote['id']} ordens={ordens} aparelhos={qtd} {'/'.join(equips)}"
-                                    + (f" conta={conta_nome}" if conta_nome else ""))
-            except (ValueError, equipamentos.ErroEquipamento) as erro:
+                                    + (f" conta={conta_nome}" if conta_nome else "")
+                                    + (f" lista={lista_nome}" if lista_nome else ""))
+            except (ValueError, equipamentos.ErroEquipamento, listas.ErroLista) as erro:
                 st.error(str(erro))
                 return
             except Exception as erro:  # noqa: BLE001
@@ -155,6 +199,7 @@ def _cartao_lote(sb, l):
         equip = " + ".join(l["equips"])
         st.caption(f"{l['qtd_aparelhos']} aparelho(s) por OS · {equip} · criado por {l.get('criado_por') or '—'}"
                    + (f" · conta {l['conta_nome']}" if l.get("conta_nome") else "")
+                   + (f" · lista {l['lista_nome']}" if l.get("lista_nome") else "")
                    + (f" · agente {l['agente']}" if l.get("agente") else ""))
         if l.get("mensagem"):
             st.caption(f"ℹ️ {l['mensagem']}")
@@ -216,4 +261,6 @@ def render(sb):
         _lotes(sb)
     else:
         from ui.adm import bipagem_config
-        (bipagem_config.contas_render if secao == SECOES[2] else bipagem_config.aparelhos_render)(sb)
+        render_config = {SECOES[2]: bipagem_config.contas_render, SECOES[3]: bipagem_config.aparelhos_render,
+                         SECOES[4]: bipagem_config.listas_render}
+        render_config[secao](sb)

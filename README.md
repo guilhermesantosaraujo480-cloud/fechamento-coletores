@@ -287,9 +287,10 @@ Site: cria o **lote** (OS + seriais do PDF/planilha, **1 a 10 aparelhos por OS**
 - **🔑 Contas:** cadastra logins de outros parceiros. A senha vai **criptografada** (`CHAVE_CRIPTO`, a mesma dos e-mails) e nunca é mostrada de novo. Sem a chave, o site recusa salvar.
   Para o robô usar uma conta cadastrada, o **`.env` do computador precisa ter `CHAVE_CRIPTO=` igual à dos secrets do site** (e `pip install -r requirements-agente.txt`). Lote sem conta escolhida continua usando `USUARIO/SENHA` do `.env`.
 - **📦 Aparelhos:** cadastra novos tipos (nome + **código** que o robô digita no menu). O lote guarda os códigos, então o agente não depende do cadastro.
+- **📚 Listas (continuar de onde parou):** em **Novo lote**, a lista de seriais pode ser guardada (campo "nome da lista"). O próximo lote escolhe "📚 nome — X livres" e começa no primeiro serial ainda não usado, **sem repetir**. O ponto é lido quando o lote **começa a rodar**, então dá para enfileirar vários lotes de uma vez; se um falha, o ponto fica onde parou. Aba 📚 Listas: ver uso, recomeçar, remover.
 Agente local: abre o Chrome, entra na Reintegra e bipa. Pode parar/retomar pelo site.
 Com poucos seriais para muitas OS, a lista **recomeça com `.`, depois `..`** (até 6). Teste real ainda pendente (principalmente com mais de 2 aparelhos): use
-primeiro um lote de **1 ordem**. Tabelas: `bipagem_contas`, `bipagem_equipamentos` (`migracao_v14.sql`, **aplicada em 28/11/2026**).
+primeiro um lote de **1 ordem**. Tabelas: `bipagem_contas`, `bipagem_equipamentos` (`migracao_v14.sql`, **aplicada em 28/11/2026**); `bipagem_listas` + `lista_id` no lote (`migracao_v15.sql`, **aplicada em 29/11/2026**).
 
 ---
 
@@ -487,6 +488,8 @@ enxerga problemas de aparência; teste visualmente no navegador e no celular ap�
 28. **Bipagem: contas de parceiros, novos aparelhos e 1–10 aparelhos por OS (28/11/2026):** só o módulo de bipagem foi alterado (admin revisado, testes dos demais intactos).
     Ver §9. Arquivos: `bipagem/contas.py`, `bipagem/equipamentos.py`, `ui/adm/bipagem_config.py`, `migracao_v14.sql`; `bipagem_itens.seriais_todos` guarda todos os seriais usados.
     **Pendente:** teste real com a Reintegra (1 ordem) e colocar `CHAVE_CRIPTO` no `.env` do agente.
+29. **Bipagem: listas de seriais que lembram o ponto (29/11/2026):** corrige a duplicidade quando o lote 2 recomeçava a lista do zero. Decisão: manter **lotes separados** (se um falha, os outros seguem) e não criar "lote único com etapas". `bipagem/listas.py`, `agente._continuar_da_lista`, aba 📚 Listas. Motor de bipagem não foi alterado.
+    **Ideia futura:** "montador de etapas" (preencher vários lotes de uma vez numa tela só; o site cria os lotes encadeados na mesma lista).
 ---
 
 ## 16. Pendências e ideias

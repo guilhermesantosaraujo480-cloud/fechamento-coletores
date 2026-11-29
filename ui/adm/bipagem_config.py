@@ -133,3 +133,42 @@ def aparelhos_render(sb):
                 equipamentos.remover(sb, e["id"])
                 auditoria.registrar(sb, usuario_site, "bipagem_aparelho_removido", e["rotulo"])
                 st.rerun()
+
+
+# ----------------------------------------------------------------------------------------- listas
+def listas_render(sb):
+    from bipagem import listas
+    usuario_site = sessao.usuario_atual()["usuario"]
+    st.caption("Listas de seriais guardadas. Cada lote ligado a uma lista continua do primeiro serial ainda não usado. "
+               "Para criar uma, envie o PDF/planilha em **🆕 Novo lote** e deixe o nome da lista preenchido.")
+    try:
+        todas = listas.listar(sb)
+    except Exception as erro:
+        st.error(f"Não consegui ler as listas (rodou o `migracao_v15.sql`?): {erro}")
+        return
+    if not todas:
+        vazio("Nenhuma lista guardada ainda.")
+        return
+    for l in todas:
+        with cartao():
+            usados = min(int(l.get("indice") or 0), int(l["total"]))
+            st.markdown(f"**{l['nome']}** · {usados} usados · {l['livres']} livres · {l['total']} no total")
+            st.progress(usados / max(int(l["total"]), 1))
+            c1, c2 = st.columns(2)
+            with c1.expander("↩️ Recomeçar do primeiro serial"):
+                st.caption("Só use se esses seriais voltaram a ficar livres na plataforma.")
+                if confirmar(f"Confirmo recomeçar a lista {l['nome']}", f"bl_conf_{l['id']}") and st.button(
+                        "Recomeçar", key=f"bl_rec_{l['id']}"):
+                    listas.reiniciar(sb, l["id"])
+                    auditoria.registrar(sb, usuario_site, "bipagem_lista_reiniciada", l["nome"])
+                    st.rerun()
+            with c2.expander("🗑️ Remover lista"):
+                if confirmar(f"Confirmo remover a lista {l['nome']}", f"bl_confr_{l['id']}") and st.button(
+                        "Remover", key=f"bl_rm_{l['id']}"):
+                    try:
+                        listas.remover(sb, l["id"])
+                    except listas.ErroLista as erro:
+                        st.error(str(erro))
+                    else:
+                        auditoria.registrar(sb, usuario_site, "bipagem_lista_removida", l["nome"])
+                        st.rerun()
