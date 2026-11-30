@@ -500,6 +500,32 @@ enxerga problemas de aparência; teste visualmente no navegador e no celular ap�
 **Entregues no pacote completo de 27/10/2026 (itens 12 a 17 do histórico):** ligação clique↔e-mail, SMS, agendamento, fechamento por
 WhatsApp, "já chamado", mensagens prontas, Toolbox e correção da tela de nova empresa. Antes de usar: rodar `migracao_v7.sql` no Supabase.
 
+**🔬 Bipagem automática — estudo de melhorias (aberto, NADA disso foi implementado; registrado em 29/11/2026):**
+Estudo contínuo: a cada problema novo da bipagem, acrescentar aqui o que aconteceu, a causa e a melhor saída antes de mexer no robô que funciona.
+
+*Problema 1 — "bipou 101 quando pedi 100" (OS bipada que o robô acha que falhou).*
+- **Causa no código:** o robô só conta como feita (`ok`) a OS que ele **vê sumir da lista** da plataforma. Se a tela falha visualmente (lista atrasada, timeout, OS que "continua na lista"), a OS vira `verificar`/`erro`, entra em `ignoradas` e **não conta** para o limite (`ok >= limite`). Aí ele segue para a próxima OS, e no fim passa do pedido. Evidência no banco: lote 38 (pedido 90 ordens, 1 aparelho): `ordens_ok=90`, `ordens_erro=1` e `indice_pool=91` → foram usados 91 seriais.
+- **Ideias, da mais simples para a mais robusta:**
+  1. **Contar `verificar` como "gasta" no limite** (ou ter um limite de "OS tocadas"): nunca passa do número pedido, mesmo se a tela mentir. Depois o dono confere as marcadas.
+  2. **Reconferir antes de desistir:** quando a OS continua na lista após finalizar, atualizar a lista (F5) e esperar 2–3 s antes de decidir; muitos casos são só atraso visual.
+  3. **Conferência no final do lote ("reconciliação"):** para cada OS `verificar`, o robô busca a OS na plataforma (pelo número) e confirma se está encerrada; se sim, vira `ok` e o contador corrige.
+  4. **Livro de OS tocadas (`bipagem_os_feitas`):** gravar no banco a OS **antes** de bipar ("intenção") e **depois** ("confirmado"). Nunca bipar de novo uma OS com intenção gravada sem confirmação humana/automática (idempotência).
+  5. **Usar o histórico de seriais como sinal:** se o serial que o robô acabou de digitar foi aceito e a OS aparece como `verificar`, quase certo que foi gravada; o histórico (`bipagem_seriais_usados`) já tem o lote e a OS de cada serial.
+  6. **Confirmar pelo resultado da plataforma, não pelo visual:** ler a resposta da tela de sucesso (mensagem/URL) ou a chamada que a página faz ao salvar, em vez de depender da lista redesenhar. Mais estável, mas depende do funcionamento interno da Reintegra (checar antes se é permitido e estável).
+
+*Modelos parecidos (como outras automações resolvem isso) e o que dá para aproveitar:*
+- **RPA de mercado (UiPath REFramework, Blue Prism, Power Automate):** cada item é uma "transação" com estado (Sucesso / Falha de negócio / Falha de sistema / Abandonado), tentativas limitadas, e uma fila. A falha de **sistema** (tela caiu) é tratada diferente da de **negócio** (serial duplicado). Aproveitar: separar os dois tipos de erro no motor e na tela.
+- **Padrão "outbox" / livro de intenções (sistemas de pagamento, filas):** grava a intenção antes de agir e a confirmação depois; no recomeço, o que ficou sem confirmação é reconciliado, não repetido. É a ideia 4 acima.
+- **Idempotência (chave única por OS):** repetir a mesma operação nunca gera efeito duplo. Aqui a chave seria o número da OS.
+- **Reconciliação em lote (contabilidade/conciliação bancária):** depois de rodar, compara "o que o robô diz que fez" com "o que a plataforma mostra" e corrige as diferenças. Ideia 3.
+- **Máquina de estados + checkpoints (Temporal, Airflow, Celery):** o robô já faz isso em parte (`ETAPAS`: inicio → aberta → retirada → bipado1 → … → finalizando). Falta gravar a etapa no banco, para retomar uma OS no meio sem repetir.
+- **Playwright no lugar de Selenium:** esperas automáticas, rastreamento (vídeo/trace) de cada falha e execução mais estável. Hoje temos foto da falha (`registrar_falha`); o trace mostraria exatamente o que a tela fez.
+- **Disjuntor (circuit breaker):** já existe (para após 3 OS seguidas com erro). Melhorar: parar também se a taxa de `verificar` do lote passar de X%.
+- **Fila com "caixa de entrada dos mortos" (dead-letter queue):** OS que falham 2 vezes vão para uma lista separada ("📥 Para conferir") com botão de reprocessar ou marcar como feita à mão. Hoje isso fica misturado na tabela do lote.
+- **Visão de lote por OS e por conta/parceiro:** relatório de fechamento do lote (pedidas, bipadas, para conferir, serial usado, tempo médio por OS) para conferir de uma vez, sem abrir a tabela inteira.
+
+*Outros gaps já vistos (para estudar na sequência):* OS "Agendar" que aparece na lista e dá timeout (tratar como OS não elegível, não como erro); lote que para por 3 erros seguidos mesmo quando o erro é o mesmo serial esgotado (agora o histórico evita); tempo total por lote (reduzir pausas fixas `BIPAGEM_PAUSA` onde a plataforma já respondeu); aviso no site quando o agente fica sem sinal no meio de um lote.
+
 **Ainda em aberto (de propósito):**
 - **Conferir com cliques novos** o quadro 🩺 Diagnóstico (por qual identificador o clique ligou). Se aparecer "sem ligação", ajustar a Edge
   Function do Supabase para gravar o parâmetro `envio` do link em `cliques_email.envio_id`.
