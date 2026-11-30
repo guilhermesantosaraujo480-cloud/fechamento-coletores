@@ -95,3 +95,15 @@ def ler_planilha(origem):
         if v:
             saida.append(v)
     return saida
+
+
+def seriais_manuais(texto):
+    """Seriais digitados/colados à mão: separados por espaço, vírgula, ponto e vírgula ou linha. Sem repetir, na ordem."""
+    import re
+    vistos, saida = set(), []
+    for v in re.split(r"[\s,;]+", str(texto or "")):
+        v = v.strip()
+        if v and v not in vistos:
+            vistos.add(v)
+            saida.append(v)
+    return saida

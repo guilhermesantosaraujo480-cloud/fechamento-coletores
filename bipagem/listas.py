@@ -62,3 +62,23 @@ def remover(sb, lista_id):
     if lotes_usando(sb, lista_id):
         raise ErroLista("Há lote na fila, rodando ou parado usando esta lista. Termine ou cancele esses lotes antes de remover.")
     sb.table(TABELA).delete().eq("id", int(lista_id)).execute()
+
+
+def acrescentar(sb, lista_id, extras, no_inicio=True):
+    """Soma seriais (que ainda não estão na lista) à lista guardada. `no_inicio` = serão os PRIMEIROS a serem usados
+    (entram na posição atual do ponto, sem mexer no que já foi usado); senão vão para o fim. Devolve a lista completa."""
+    lista = obter(sb, lista_id)
+    if not lista:
+        raise ErroLista("A lista não existe mais.")
+    existentes = set(lista["seriais"])
+    novos = []
+    for s in extras:
+        s = str(s).strip()
+        if s and s not in existentes and s not in novos:
+            novos.append(s)
+    if novos:
+        ponto = min(int(lista.get("indice") or 0), len(lista["seriais"])) if no_inicio else len(lista["seriais"])
+        lista["seriais"] = lista["seriais"][:ponto] + novos + lista["seriais"][ponto:]
+        lista["total"] = len(lista["seriais"])
+        sb.table(TABELA).update({"seriais": lista["seriais"], "total": lista["total"]}).eq("id", int(lista_id)).execute()
+    return lista

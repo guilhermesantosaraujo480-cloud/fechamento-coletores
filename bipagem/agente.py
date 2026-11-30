@@ -9,7 +9,7 @@ import socket
 import sys
 import time
 
-from . import contas, fila, listas, motor
+from . import contas, fila, historico, listas, motor
 
 
 class ApiLote:
@@ -34,6 +34,10 @@ class ApiLote:
         self._seguro(fila.progresso, self.id, **campos)
         if self.lista_id and "indice_pool" in campos:  # a lista guarda o ponto para o PRÓXIMO lote continuar dali
             self._seguro(listas.avancar, self.lista_id, campos["indice_pool"])
+
+    def serial_usado(self, serial, origem="aceito", os=None):
+        """Grava no histórico global (aceito = a plataforma pegou; recusado = ela disse que já existia)."""
+        self._seguro(historico.registrar, serial, origem, self.id, os)
 
     def sinal(self, info=""):
         self._seguro(fila.sinal, info=info)
@@ -75,6 +79,17 @@ def _ambiente_do_lote(sb, lote, env):
     return {**env, "USUARIO": usuario, "SENHA": senha}
 
 
+def _carregar_historico(sb, log=print):
+    """Todos os seriais já usados (todas as contas). Sem a tabela/rede, segue sem histórico (só o ponto por tentativa)."""
+    try:
+        usados = historico.carregar(sb)
+    except Exception as erro:  # noqa: BLE001
+        log(f"   (aviso: sem o histórico de seriais agora, sigo tentando ponto por ponto: {erro})")
+        return set()
+    log(f"   · histórico: {len(usados)} seriais já usados serão pulados")
+    return usados
+
+
 def _continuar_da_lista(sb, lote, log=print):
     """Lote ligado a uma lista começa no primeiro serial ainda não usado (lido AGORA, não na hora de criar o lote:
     assim vários lotes enfileirados de uma vez continuam um do outro). Sem a lista, usa o ponto do próprio lote."""
@@ -105,7 +120,7 @@ def rodar_lote(sb, lote, env, criar_plataforma, log=print):
     try:
         plataforma = criar_plataforma(_ambiente_do_lote(sb, lote, env))
         plataforma.entrar()
-        status, msg = motor.executar(lote, plataforma, api, log=log)
+        status, msg = motor.executar(lote, plataforma, api, log=log, historico=_carregar_historico(sb, log))
     except KeyboardInterrupt:
         fila.finalizar(sb, lote["id"], "parado", "Agente interrompido no computador. Clique em Retomar para continuar.")
         raise

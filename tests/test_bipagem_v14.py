@@ -8,7 +8,7 @@ ST = fakes.instalar()
 
 from cryptography.fernet import Fernet  # noqa: E402
 
-from bipagem import agente, contas, equipamentos, fila, listas, regras  # noqa: E402
+from bipagem import agente, contas, equipamentos, extracao, fila, historico, listas, regras  # noqa: E402
 from tests.test_bipagem import PlataformaFalsa, rodar  # noqa: E402
 from tests.test_ui_smoke import Base  # noqa: E402
 
@@ -270,6 +270,128 @@ class TestListas(Base):
         bipagem.render(db)
         lote = db.tabelas["bipagem_lotes"][0]
         self.assertEqual((lote["lista_id"], lote["lista_nome"], len(lote["seriais"])), (nova["id"], "Mês", 8))
+
+
+class ApiComHistorico:
+    """Api falsa que também recebe o histórico de seriais (como o agente de verdade)."""
+    def __init__(self):
+        self.itens, self.gravados = [], []
+    def deve_parar(self): return False
+    def progresso(self, **c): pass
+    def item(self, **c): self.itens.append(c)
+    def sinal(self, info=""): pass
+    def serial_usado(self, serial, origem="aceito", os=None): self.gravados.append((serial, origem, os))
+
+
+class TestHistorico(unittest.TestCase):
+    def test_primeiro_livre_pula_versoes_usadas_e_para_no_limite(self):
+        usados = {"A", "A.", "A.."}
+        self.assertEqual(historico.primeiro_livre("A", usados), "A...")
+        self.assertEqual(historico.primeiro_livre("B", usados), "B")
+        todos = {"X" + "." * k for k in range(regras.MAX_PONTOS + 1)}
+        self.assertEqual(historico.primeiro_livre("X", todos), "X" + "." * regras.MAX_PONTOS)
+
+    def test_carregar_pagina_e_registrar(self):
+        sb = fakes.FakeSupabase()
+        for i in range(2300):
+            sb.tabelas.setdefault("bipagem_seriais_usados", []).append({"serial": f"S{i:05d}"})
+        self.assertEqual(len(historico.carregar(sb)), 2300)
+        historico.registrar(sb, "NOVO.", "recusado", 7, "OS1")
+        self.assertIn("NOVO.", historico.carregar(sb))
+
+    def test_motor_vai_direto_ao_ponto_livre_sem_tentar_um_por_um(self):
+        hist = {"S0", "S0.", "S0.."}
+        plat = PlataformaFalsa(["OS1"])
+        api = ApiComHistorico()
+        l = {"id": 1, "seriais": ["S0", "S1"], "qtd_aparelhos": 1, "equip1": "002 HGU", "equip2": None, "limite_ordens": 1,
+             "indice_pool": 0, "ordens_ok": 0, "ordens_erro": 0}
+        status, _ = __import__("bipagem.motor", fromlist=["x"]).executar(l, plat, api, log=lambda *a: None, hoje=lambda: "01/01/2026",
+                                                                         historico=hist)
+        self.assertEqual(status, "concluido")
+        self.assertEqual(plat.digitados, ["S0..."])  # uma tentativa só
+        self.assertEqual(api.gravados[0][:2], ("S0...", "aceito"))
+        self.assertIn("S0...", hist)
+
+    def test_recusa_nova_e_aprendida_e_registrada(self):
+        plat = PlataformaFalsa(["OS1"], duplicados={"S0", "S0."})  # a plataforma recusa, mas o histórico não sabia
+        api = ApiComHistorico()
+        l = {"id": 1, "seriais": ["S0"], "qtd_aparelhos": 1, "equip1": "002 HGU", "equip2": None, "limite_ordens": 1,
+             "indice_pool": 0, "ordens_ok": 0, "ordens_erro": 0}
+        from bipagem import motor
+        motor.executar(l, plat, api, log=lambda *a: None, hoje=lambda: "01/01/2026", historico=set())
+        self.assertEqual([g[:2] for g in api.gravados], [("S0", "recusado"), ("S0.", "recusado"), ("S0..", "aceito")])
+
+    def test_serial_esgotado_passa_para_o_proximo_da_lista(self):
+        hist = {"S0" + "." * k for k in range(regras.MAX_PONTOS + 1)}
+        plat = PlataformaFalsa(["OS1"])
+        l = {"id": 1, "seriais": ["S0", "S1"], "qtd_aparelhos": 1, "equip1": "002 HGU", "equip2": None, "limite_ordens": 1,
+             "indice_pool": 0, "ordens_ok": 0, "ordens_erro": 0}
+        from bipagem import motor
+        status, _ = motor.executar(l, plat, ApiComHistorico(), log=lambda *a: None, hoje=lambda: "01/01/2026", historico=hist)
+        self.assertEqual((status, plat.digitados), ("concluido", ["S1"]))
+
+    def test_api_antiga_sem_serial_usado_continua_funcionando(self):
+        plat = PlataformaFalsa(["OS1"])
+        l = {"id": 1, "seriais": ["S0"], "qtd_aparelhos": 1, "equip1": "002 HGU", "equip2": None, "limite_ordens": 1,
+             "indice_pool": 0, "ordens_ok": 0, "ordens_erro": 0}
+        (status, _), _ = rodar(plat, l)
+        self.assertEqual(status, "concluido")
+
+    def test_agente_carrega_historico_e_segue_sem_ele_se_falhar(self):
+        sb = fakes.FakeSupabase(bipagem_seriais_usados=[{"serial": "A"}, {"serial": "A."}])
+        self.assertEqual(agente._carregar_historico(sb, log=lambda *x: None), {"A", "A."})
+        class Quebrado:
+            def table(self, *_): raise RuntimeError("sem rede")
+        self.assertEqual(agente._carregar_historico(Quebrado(), log=lambda *x: None), set())
+
+    def test_apilote_grava_no_historico(self):
+        sb = fakes.FakeSupabase()
+        api = agente.ApiLote(sb, 5, pasta_logs=tempfile.mkdtemp(), log=lambda *x: None)
+        api.serial_usado("Z1.", "recusado", "OS9")
+        self.assertEqual(sb.tabelas["bipagem_seriais_usados"][0]["serial"], "Z1.")
+
+
+class TestSeriaisManuais(Base):
+    def test_texto_livre_separadores_e_repetidos(self):
+        self.assertEqual(extracao.seriais_manuais("A1, B2;C3\nA1  d4\t"), ["A1", "B2", "C3", "d4"])
+        self.assertEqual(extracao.seriais_manuais(None), [])
+
+    def test_listas_acrescentar_no_inicio_no_fim_e_sem_repetir(self):
+        sb = fakes.FakeSupabase()
+        nova = listas.criar(sb, "L", ["a", "b", "c", "d"])
+        listas.avancar(sb, nova["id"], 2)
+        r = listas.acrescentar(sb, nova["id"], ["x", "a", "y", "x"], no_inicio=True)
+        self.assertEqual(r["seriais"], ["a", "b", "x", "y", "c", "d"])  # entram na posição do ponto
+        obtida = listas.obter(sb, nova["id"])
+        self.assertEqual((obtida["total"], obtida["livres"], obtida["indice"]), (6, 4, 2))
+        r = listas.acrescentar(sb, nova["id"], ["z"], no_inicio=False)
+        self.assertEqual(r["seriais"][-1], "z")
+
+    def test_tela_novo_lote_soma_extras_colados(self):
+        import pandas as pd
+        from io import BytesIO
+        from tests.test_novidades import Arquivo
+        from ui.adm import bipagem
+        buf = BytesIO()
+        pd.DataFrame({"Numero": ["AAA", "BBB"]}).to_excel(buf, index=False)
+        db = fakes.FakeSupabase()
+        ST.respostas.update({"nav_bipagem": bipagem.SECOES[0], "bip_arquivo": Arquivo("Os.xlsx", buf.getvalue()),
+                             "bip_extra_texto": "OLD1\nOLD2\nAAA", "bip_extra_pos": "Primeiro (antes dos da lista)",
+                             "bip_qtd": 1, "bip_confirma": True, "bip_enfileirar": True})
+        bipagem.render(db)
+        lote = db.tabelas["bipagem_lotes"][0]
+        self.assertEqual(lote["seriais"], ["OLD1", "OLD2", "AAA", "BBB"])
+
+    def test_tela_lista_guardada_com_extras_entra_na_lista(self):
+        from ui.adm import bipagem
+        db = fakes.FakeSupabase()
+        nova = listas.criar(db, "Mês", ["a", "b", "c"])
+        ST.respostas.update({"nav_bipagem": bipagem.SECOES[0], "bip_origem": "📚 Mês — 3 livres de 3",
+                             "bip_extra_texto": "OLD1", "bip_extra_pos": "Depois (no fim da lista)", "bip_qtd": 1,
+                             "bip_confirma": True, "bip_enfileirar": True})
+        bipagem.render(db)
+        self.assertEqual(db.tabelas["bipagem_lotes"][0]["seriais"], ["a", "b", "c", "OLD1"])
+        self.assertEqual(listas.obter(db, nova["id"])["total"], 4)
 
 
 if __name__ == "__main__":

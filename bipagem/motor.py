@@ -4,6 +4,7 @@ Não conhece o navegador: fala com uma `plataforma` (ver reintegra.py) e com uma
 Por isso dá para testar tudo sem abrir o Chrome."""
 import time
 
+from .historico import primeiro_livre
 from .regras import MAX_PONTOS, Pool, codigos_do_lote, mais_um_ponto, pontos
 
 ETAPAS = ("inicio", "aberta", "retirada", "bipado1", "bipado2", "finalizando")
@@ -18,22 +19,47 @@ def _hoje():
     return time.strftime("%d/%m/%Y")  # a data da coleta é o dia da bipagem (confirmado)
 
 
-def colocar_serial(plataforma, pool):
-    """Digita o serial da vez; se a plataforma recusar (duplicado), acrescenta um ponto e tenta de novo."""
-    serial = pool.atual()
+def _lembrar(historico, registrar, serial, origem):
+    """Guarda o serial na memória e no banco (uma vez só). Falha ao gravar nunca derruba a bipagem."""
+    if serial in historico:
+        return
+    historico.add(serial)
+    if registrar:
+        try:
+            registrar(serial, origem)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def colocar_serial(plataforma, pool, historico=None, registrar=None):
+    """Digita o serial da vez; se a plataforma recusar (duplicado), acrescenta um ponto e tenta de novo.
+    `historico` (conjunto) = seriais já usados: pula direto para a primeira versão livre. `registrar(serial, origem)` é
+    chamado para o que a plataforma aceitou ('aceito') e para o que recusou ('recusado'), para nunca mais repetir."""
+    historico = historico if historico is not None else set()
+    serial = primeiro_livre(pool.atual(), historico)
+    esgotados = 0
+    while serial in historico and pontos(serial) >= MAX_PONTOS:  # todas as versões desse serial já foram usadas: próximo da lista
+        esgotados += 1
+        if esgotados > len(pool.seriais):
+            raise ErroSerial(f"Todos os seriais da lista (com até {MAX_PONTOS} pontos) já constam no histórico de usados "
+                             f"({getattr(plataforma, 'ultimo_alerta', '') or 'sem aviso da plataforma'}).")
+        pool.consumir()
+        serial = primeiro_livre(pool.atual(), historico)
     tentativas = 1
     resultado = plataforma.tentar_serial(serial, forte=False)
     while resultado != "ok":
+        _lembrar(historico, registrar, serial, "recusado")
         if pontos(serial) >= MAX_PONTOS:
             raise ErroSerial(f"Plataforma recusou '{serial}' mesmo com {MAX_PONTOS} pontos "
                              f"({getattr(plataforma, 'ultimo_alerta', '') or 'sem texto'}).")
         serial = mais_um_ponto(serial)
         tentativas += 1
         resultado = plataforma.tentar_serial(serial, forte=True)
+    _lembrar(historico, registrar, serial, "aceito")
     return serial, tentativas
 
 
-def processar_os(plataforma, numero, pool, codigos, estado, hoje):
+def processar_os(plataforma, numero, pool, codigos, estado, hoje, historico=None, registrar=None):
     """Uma OS inteira. `estado["etapa"]` diz até onde chegou (usado para decidir se pode tentar de novo)."""
     estado["etapa"] = "inicio"
     plataforma.abrir_os(numero)
@@ -43,7 +69,7 @@ def processar_os(plataforma, numero, pool, codigos, estado, hoje):
     usados, tentativas = [], 0
     for i, codigo in enumerate(codigos):
         plataforma.selecionar_equipamento(codigo)
-        serial, tent = colocar_serial(plataforma, pool)
+        serial, tent = colocar_serial(plataforma, pool, historico, registrar)
         pool.consumir()  # a plataforma aceitou: este serial está gasto
         usados.append(serial)
         tentativas += tent
@@ -54,13 +80,14 @@ def processar_os(plataforma, numero, pool, codigos, estado, hoje):
     return usados, tentativas
 
 
-def executar(lote, plataforma, api, log=print, hoje=_hoje, max_erros_seguidos=3):
+def executar(lote, plataforma, api, log=print, hoje=_hoje, max_erros_seguidos=3, historico=None):
     """Roda o lote até acabar. Devolve (status_final, mensagem): concluido | parado | erro."""
     codigos = codigos_do_lote(lote)  # de 1 a 10 aparelhos, na ordem escolhida
     limite = int(lote["limite_ordens"])
     ok, erros = int(lote.get("ordens_ok") or 0), int(lote.get("ordens_erro") or 0)
     pool = Pool(lote["seriais"], lote.get("indice_pool") or 0)
     ignoradas, repetidas, seguidos = set(), {}, 0
+    historico = historico if historico is not None else set()  # seriais já usados na plataforma (todas as contas)
 
     def salvar(msg=""):
         api.progresso(ordens_ok=ok, ordens_erro=erros, indice_pool=pool.indice, **({"mensagem": msg} if msg else {}))
@@ -81,7 +108,9 @@ def executar(lote, plataforma, api, log=print, hoje=_hoje, max_erros_seguidos=3)
         log(f"[{ok + 1}/{limite}] OS {numero}")
         estado = {"etapa": "inicio"}
         try:
-            usados, tent = processar_os(plataforma, numero, pool, codigos, estado, hoje())
+            registrar = getattr(api, "serial_usado", None)
+            usados, tent = processar_os(plataforma, numero, pool, codigos, estado, hoje(), historico,
+                                        (lambda s, o, _n=numero: registrar(s, o, _n)) if registrar else None)
             plataforma.aguardar_retorno_lista()
             ainda_na_lista = numero in plataforma.listar_os()
         except Exception as erro:  # noqa: BLE001 — qualquer falha precisa ser tratada, nunca ignorada em silêncio

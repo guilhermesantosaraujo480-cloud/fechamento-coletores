@@ -5,7 +5,7 @@ from io import BytesIO
 import pandas as pd
 import streamlit as st
 
-from bipagem import contas, equipamentos, extracao, fila, listas
+from bipagem import contas, equipamentos, extracao, fila, historico, listas
 from bipagem.regras import MAX_APARELHOS
 from core import auditoria, sessao
 from core.exportacao import gerar_excel
@@ -81,6 +81,40 @@ def _escolher_lista(sb):
     return rotulos[escolha]
 
 
+def _extras(sb, existentes):
+    """Seriais acrescentados à mão (planilha XLSX e/ou colados), sem os que já estão na lista. -> (novos, no_inicio)."""
+    with st.expander("➕ Acrescentar seriais manualmente (aparelhos antigos que não aparecem na OS)"):
+        st.caption("Números legítimos que você tirou da plataforma. Envie uma planilha (coluna **Numero**) e/ou cole os números "
+                   "(um por linha, ou separados por espaço ou vírgula). Eles entram na lista de seriais deste lote.")
+        arq = st.file_uploader("Planilha com os seriais extras (XLSX)", type=["xlsx", "xls"], key="bip_extra_arquivo")
+        texto = st.text_area("…ou cole os seriais aqui", key="bip_extra_texto", height=100)
+        pos = st.radio("Quando usar esses seriais?", ["Primeiro (antes dos da lista)", "Depois (no fim da lista)"], key="bip_extra_pos",
+                       horizontal=True)
+    extras = []
+    if arq is not None:
+        try:
+            extras += extracao.ler_planilha(BytesIO(arq.getvalue()))
+        except Exception as erro:  # noqa: BLE001
+            st.error(f"Não consegui ler a planilha dos seriais extras: {erro}")
+    extras += extracao.seriais_manuais(texto)
+    novos, vistos = [], set(existentes)
+    for s in extras:
+        if s not in vistos:
+            vistos.add(s)
+            novos.append(s)
+    if extras:
+        repetidos = len(extras) - len(novos)
+        st.info(f"➕ {len(novos)} serial(is) extra(s) serão somados" + (f" ({repetidos} já estavam na lista ou repetidos, ignorados)." if repetidos else "."))
+        try:
+            usados = historico.carregar(sb)
+            ja = sum(1 for s in novos if s in usados)
+            if ja:
+                st.caption(f"ℹ️ {ja} deles já foram bipados antes: o robô usa direto a versão com ponto que ainda está livre.")
+        except Exception:  # noqa: BLE001 — sem o histórico (migracao_v16) só não mostra o aviso
+            pass
+    return novos, pos.startswith("Primeiro")
+
+
 def _novo_lote(sb):
     lista = _escolher_lista(sb)
     registros = resumo = None
@@ -127,7 +161,10 @@ def _novo_lote(sb):
                              hide_index=True, use_container_width=True)
     else:
         metricas([("🔢 Seriais na planilha", f"{len(seriais)}")])
+    extras, extras_no_inicio = _extras(sb, set(seriais))
     if not lista:
+        if extras:
+            seriais = extras + seriais if extras_no_inicio else seriais + extras
         baixar_excel("⬇️ Baixar a lista de seriais (Os_automação.xlsx)",
                      gerar_excel({"Hoja1": pd.DataFrame({"Numero": seriais})}), "Os_automação.xlsx", "bip_baixar")
 
@@ -154,7 +191,7 @@ def _novo_lote(sb):
 
     st.caption("Ordem de bipagem em cada OS: " + " → ".join(f"{ORDINAIS[i]} {e}" for i, e in enumerate(equips)))
     precisa = ordens * qtd
-    disponiveis = lista["livres"] if lista else len(seriais)
+    disponiveis = (lista["livres"] + len(extras)) if lista else len(seriais)
     nome_lista = ""
     if not lista:
         nome_lista = st.text_input("Guardar esta lista para os próximos lotes continuarem dela (nome; deixe vazio para não guardar)",
@@ -171,6 +208,8 @@ def _novo_lote(sb):
         if st.button("📥 Colocar na fila", type="primary", use_container_width=True, key="bip_enfileirar"):
             try:
                 lista_id, lista_nome = (lista["id"], lista["nome"]) if lista else (None, "")
+                if lista and extras:  # entram na própria lista guardada (na posição do ponto ou no fim)
+                    seriais = listas.acrescentar(sb, lista["id"], extras, no_inicio=extras_no_inicio)["seriais"]
                 if not lista and nome_lista.strip():
                     nova = listas.criar(sb, nome_lista, seriais, quem=sessao.usuario_atual()["usuario"])
                     lista_id, lista_nome = nova["id"], nova["nome"]

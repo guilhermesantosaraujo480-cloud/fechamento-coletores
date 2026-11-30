@@ -288,6 +288,8 @@ Site: cria o **lote** (OS + seriais do PDF/planilha, **1 a 10 aparelhos por OS**
   Para o robô usar uma conta cadastrada, o **`.env` do computador precisa ter `CHAVE_CRIPTO=` igual à dos secrets do site** (e `pip install -r requirements-agente.txt`). Lote sem conta escolhida continua usando `USUARIO/SENHA` do `.env`.
 - **📦 Aparelhos:** cadastra novos tipos (nome + **código** que o robô digita no menu). O lote guarda os códigos, então o agente não depende do cadastro.
 - **📚 Listas (continuar de onde parou):** em **Novo lote**, a lista de seriais pode ser guardada (campo "nome da lista"). O próximo lote escolhe "📚 nome — X livres" e começa no primeiro serial ainda não usado, **sem repetir**. O ponto é lido quando o lote **começa a rodar**, então dá para enfileirar vários lotes de uma vez; se um falha, o ponto fica onde parou. Aba 📚 Listas: ver uso, recomeçar, remover.
+- **🧠 Histórico global de seriais (todas as contas juntas):** tabela `bipagem_seriais_usados` (`migracao_v16.sql`, **aplicada em 30/11/2026**, já com os lotes antigos importados). Todo serial que o robô digitar (aceito ou recusado como duplicado) é gravado; antes de digitar, o robô pula as versões com ponto que já constam e vai direto à primeira livre. Se todas as versões (até 6 pontos) de um serial já constam, passa para o próximo da lista. Se o banco/rede falhar, o robô segue como antes (ponto por ponto).
+- **➕ Seriais manuais:** em Novo lote, "Acrescentar seriais manualmente": planilha XLSX (coluna Numero) e/ou números colados, usados **antes** ou **depois** dos da lista. Com lista guardada, entram na própria lista (na posição do ponto ou no fim) sem mexer no que já foi usado.
 Agente local: abre o Chrome, entra na Reintegra e bipa. Pode parar/retomar pelo site.
 Com poucos seriais para muitas OS, a lista **recomeça com `.`, depois `..`** (até 6). Teste real ainda pendente (principalmente com mais de 2 aparelhos): use
 primeiro um lote de **1 ordem**. Tabelas: `bipagem_contas`, `bipagem_equipamentos` (`migracao_v14.sql`, **aplicada em 28/11/2026**); `bipagem_listas` + `lista_id` no lote (`migracao_v15.sql`, **aplicada em 29/11/2026**).
@@ -490,6 +492,7 @@ enxerga problemas de aparência; teste visualmente no navegador e no celular ap�
     **Pendente:** teste real com a Reintegra (1 ordem) e colocar `CHAVE_CRIPTO` no `.env` do agente.
 29. **Bipagem: listas de seriais que lembram o ponto (29/11/2026):** corrige a duplicidade quando o lote 2 recomeçava a lista do zero. Decisão: manter **lotes separados** (se um falha, os outros seguem) e não criar "lote único com etapas". `bipagem/listas.py`, `agente._continuar_da_lista`, aba 📚 Listas. Motor de bipagem não foi alterado.
     **Ideia futura:** "montador de etapas" (preencher vários lotes de uma vez numa tela só; o site cria os lotes encadeados na mesma lista).
+30. **Bipagem: histórico global de seriais + seriais manuais (30/11/2026):** o robô deixa de tentar ponto por ponto quando já sabe o que foi usado (`bipagem/historico.py`, `motor.colocar_serial`, `agente._carregar_historico`); campo para somar seriais por XLSX/colando. Importados 2.828 seriais dos lotes antigos. O agente do computador precisa ser atualizado (`git pull`).
 ---
 
 ## 16. Pendências e ideias
